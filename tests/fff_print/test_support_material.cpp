@@ -2,6 +2,10 @@
 
 #include "Slic3r/Biz/GCodeReader/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/SupportSpotsGenerator.hpp"
+
+#include <algorithm>
+#include <utility>
 
 #include "test_data.hpp" // get access to init_print, etc
 
@@ -583,3 +587,62 @@ Old Perl tests, which were disabled by Vojtech at the time of first Support Gene
 }
 
 */
+
+TEST_CASE(
+    "SupportSpotsGenerator: Detects small floating latch merging into large bed-connected wall",
+    "[SupportMaterial]"
+)
+{
+    TriangleMesh mesh = make_cube(40.0, 20.0, 25.0);
+
+    // Floating mid-air lip disconnected in Z below 8.0 mm, small relative to the main body
+    // (extruded volume below max_volume_part / 200).
+    TriangleMesh floating_lip = make_cube(4.0, 4.0, 2.0);
+    floating_lip.translate(Vec3f(18.0f, -6.0f, 8.0f));
+    mesh.merge(floating_lip);
+
+    // Upper bridge connecting the floating lip back to the main wall at Z = 10..13 mm.
+    TriangleMesh top_bridge = make_cube(4.0, 8.0, 3.0);
+    top_bridge.translate(Vec3f(18.0f, -6.0f, 10.0f));
+    mesh.merge(top_bridge);
+
+    TestConfig config;
+    config.print.items.opt("support_material").set(SupportMode::None);
+    config.print.items.opt("layer_height").set(0.2);
+
+    Slic3r::Print print;
+    Slic3r::Domain::Model model;
+    Slic3r::Test::init_print({std::move(mesh)}, print, model, config);
+    print.process();
+
+    const PrintObject* po = print.objects().front();
+    REQUIRE(po->shared_regions()->generated_support_points.has_value());
+
+    const auto& support_points = po->shared_regions()->generated_support_points->support_points;
+    auto partial_objects       = po->shared_regions()->generated_support_points->partial_objects;
+
+    const auto floating_it = std::find_if(
+        partial_objects.begin(),
+        partial_objects.end(),
+        [](const SupportSpotsGenerator::PartialObject& p) { return !p.connected_to_bed; }
+    );
+    REQUIRE(floating_it != partial_objects.end());
+
+    const auto largest_it = std::max_element(
+        partial_objects.begin(),
+        partial_objects.end(),
+        [](const SupportSpotsGenerator::PartialObject& a,
+           const SupportSpotsGenerator::PartialObject& b) { return a.volume < b.volume; }
+    );
+    REQUIRE(floating_it->volume < largest_it->volume / 200.0f);
+
+    const auto issues = SupportSpotsGenerator::gather_issues(support_points, partial_objects);
+    REQUIRE(
+        std::find(
+            issues.begin(),
+            issues.end(),
+            std::make_pair(SupportSpotsGenerator::SupportPointCause::UnstableFloatingPart, true)
+        )
+        != issues.end()
+    );
+}
