@@ -8,6 +8,9 @@
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/SupportSpotsGenerator.hpp"
 
+#include <algorithm>
+#include <utility>
+
 using Slic3r::Domain::ExPolygon;
 using Slic3r::Domain::Point;
 using Slic3r::Domain::Polygon;
@@ -197,4 +200,27 @@ TEST_CASE_METHOD(ObjectPartFixture, "Constructing ObjectPart with brim", "[Suppo
 
     CHECK(part.sticking_area == Approx((1 + 2*brim_width) * (width + 2*brim_width)));
 }
+
+TEST_CASE("gather_issues detects small floating part on large object", "[SupportSpotsGenerator]") {
+    SupportPoints support_points;
+    PartialObjects partial_objects{
+        PartialObject{Vec3f{0.0f, 0.0f, 10.0f}, 15000.0f, true},
+        PartialObject{Vec3f{0.0f, -30.0f, 10.0f}, 24.5f, false},
+    };
+
+    const auto issues = gather_issues(support_points, partial_objects);
+    CHECK(std::find(issues.begin(), issues.end(), std::make_pair(SupportPointCause::UnstableFloatingPart, true)) != issues.end());
+}
+
+TEST_CASE("gather_issues ignores tiny floating slivers below minimum volume", "[SupportSpotsGenerator]") {
+    SupportPoints support_points;
+    PartialObjects partial_objects{
+        PartialObject{Vec3f{0.0f, 0.0f, 10.0f}, 15000.0f, true},
+        PartialObject{Vec3f{0.0f, -30.0f, 10.0f}, 0.5f, false},
+    };
+
+    const auto issues = gather_issues(support_points, partial_objects);
+    CHECK(issues.empty());
+}
+
 
