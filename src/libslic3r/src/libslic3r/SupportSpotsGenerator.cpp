@@ -1060,10 +1060,13 @@ SliceMappings update_active_object_parts(const Layer                        *lay
 
                 // Prefer keeping a bed-connected (and larger) part as the merge target so any
                 // previously floating sub-part is recorded in partial_objects before merging.
-                final_part_id = *std::max_element(parts_ids.begin(), parts_ids.end(),
-                    [&active_object_parts](size_t a, size_t b) {
-                        const ObjectPart &pa = active_object_parts.access(a);
-                        const ObjectPart &pb = active_object_parts.access(b);
+                final_part_id = *std::max_element(
+                    parts_ids.begin(),
+                    parts_ids.end(),
+                    [&active_object_parts](size_t a, size_t b)
+                    {
+                        const ObjectPart& pa = active_object_parts.access(a);
+                        const ObjectPart& pb = active_object_parts.access(b);
                         if (pa.connected_to_bed != pb.connected_to_bed) {
                             return !pa.connected_to_bed && pb.connected_to_bed;
                         }
@@ -1071,7 +1074,8 @@ SliceMappings update_active_object_parts(const Layer                        *lay
                             return pa.volume < pb.volume;
                         }
                         return a > b;
-                    });
+                    }
+                );
                 for (size_t part_id : parts_ids) {
                     if (final_part_id != part_id) {
                         auto object_part = active_object_parts.access(part_id);
@@ -1424,9 +1428,10 @@ std::vector<std::pair<SupportPointCause, bool>> gather_issues(const SupportPoint
               [](const PartialObject &left, const PartialObject &right) { return left.volume > right.volume; });
 
     // Object may have zero extrusions and thus no partial objects. (e.g. very tiny object)
-    constexpr float min_floating_part_volume = 1.0f; // mm^3
+    constexpr float max_floating_volume_threshold = 1.0f; // mm^3
     const float max_volume_part = partial_objects.empty() ? 0.0f : partial_objects.front().volume;
-    const float floating_volume_threshold = std::min(max_volume_part / 200.0f, min_floating_part_volume);
+    const float floating_volume_threshold =
+        std::min(max_volume_part / 200.0f, max_floating_volume_threshold);
     for (const PartialObject &p : partial_objects) {
         if (p.volume > floating_volume_threshold && !p.connected_to_bed) {
             result.emplace_back(SupportPointCause::UnstableFloatingPart, true);
